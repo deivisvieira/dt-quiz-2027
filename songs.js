@@ -35,7 +35,7 @@ const SONGS = [
   s("Another Day", "iw"),
   s("Take the Time", "iw"),
   s("Surrounded", "iw"),
-  s("Metropolis Pt. 1", "iw", { alt: ["Metropolis", "Metropolis Part 1", "The Miracle and the Sleeper"] }),
+  s("Metropolis Pt. 1", "iw", { alt: ["Metropolis", "Metropolis Part 1", "Metropolis Part I", "The Miracle and the Sleeper"] }),
   s("Under a Glass Moon", "iw"),
   s("Wait for Sleep", "iw"),
   s("Learning to Live", "iw"),

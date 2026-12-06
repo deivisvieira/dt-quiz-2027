@@ -77,6 +77,14 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* fim */
 #end{justify-content:center;gap:1.25rem}
 .final{font:800 clamp(3.5rem,18vw,6rem)/1 var(--display);color:var(--gold)}
+#recapHead{font:800 1.25rem var(--display);margin:.5rem 0 0}
+#recap{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.5rem}
+#recap li{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;background:var(--surface);border-radius:12px;padding:.7rem .9rem;border-left:5px solid var(--line)}
+#recap li.ok{border-left-color:var(--ok)}
+#recap li.no{border-left-color:var(--bad)}
+#recap li div{display:flex;flex-direction:column;min-width:0}
+#recap li span{font-size:.9rem}
+#recap li strong{font:800 1.2rem var(--display);font-variant-numeric:tabular-nums}
 #ytbox{position:absolute;left:-9999px;width:1px;height:1px}
 </style>
 </head>
@@ -124,6 +132,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div class="muted" id="rVerdict"></div>
     <div class="title" id="rTitle"></div>
     <div id="rInfo" class="muted"></div>
+    <div id="rPlayed" class="muted" style="font-size:.85rem"></div>
     <div class="pts" id="rPts"></div>
     <button class="btn" id="next">Próxima</button>
   </div>
@@ -133,6 +142,8 @@ button{font:inherit;color:inherit;cursor:pointer}
   <h2>Fim de jogo</h2>
   <div class="final" id="finalScore">0</div>
   <p id="finalMsg" class="muted"></p>
+  <h3 id="recapHead"></h3>
+  <ol id="recap"></ol>
   <div><button class="btn" id="again">Jogar de novo</button></div>
 </section>
 
@@ -155,7 +166,8 @@ function norm(str) {
     .replace(/\(.*?\)/g, " ")
     .replace(/&/g, " and ")
     .replace(/\bpart\b/g, "pt")
-    .replace(/[^a-z0-9 ]+/g, "")
+    .replace(/['\u2019]/g, "")
+    .replace(/[^a-z0-9 ]+/g, " ")
     .replace(/\s+/g, " ").trim()
     .replace(/^the /, "");
 }
@@ -188,23 +200,27 @@ function isCorrect(song, guess) {
 const itunesCache = new Map();
 async function resolvePreview(song) {
   if (itunesCache.has(song.t)) return itunesCache.get(song.t);
-  const url = "https://itunes.apple.com/search?entity=song&limit=25&term=" + encodeURIComponent("Dream Theater " + song.t);
+  const url = "https://itunes.apple.com/search?entity=song&limit=50&term=" + encodeURIComponent("Dream Theater " + song.t);
   const res = await fetch(url);
   if (!res.ok) throw new Error("iTunes " + res.status);
   const { results } = await res.json();
-  const want = norm(song.t), album = norm(song.a);
-  let best = null, bestScore = 0;
+  const wants = accepted(song), album = norm(song.a);
+  const notStudio = r => /\b(live|demo|acoustic|instrumental|karaoke|tribute|cover|medley)\b|scenes from new york|budokan|chaos in motion|breaking the fourth wall|score|greatest hit|best of/i
+    .test(r.trackName + " " + (r.collectionName || ""));
+  let best = null, bestScore = -1;
   for (const r of results) {
-    if (!/dream theater/i.test(r.artistName) || !r.previewUrl) continue;
-    const name = norm(r.trackName); let sc = 0;
-    if (name === want) sc += 3; else if (name.startsWith(want) || want.startsWith(name)) sc += 1; else continue;
-    if (norm(r.collectionName || "").startsWith(album.slice(0, 12))) sc += 3;
-    if (/live|demo|instrumental|remaster.*live/i.test(r.trackName + " " + r.collectionName)) sc -= 4;
-    if (sc > bestScore) { best = r.previewUrl; bestScore = sc; }
+    // só aceita: artista exatamente "Dream Theater" + título exatamente igual (ou apelido aceito) + com prévia
+    if (!r.previewUrl || norm(r.artistName) !== "dream theater" || !wants.includes(norm(r.trackName))) continue;
+    const col = norm(r.collectionName || "");
+    let sc = 0;
+    if (col && (col === album || col.startsWith(album.slice(0, 14)) || album.startsWith(col.slice(0, 14)))) sc += 5;
+    if (notStudio(r)) sc -= 10;
+    if (sc > bestScore) { bestScore = sc; best = r; }
   }
-  if (!best) throw new Error("sem prévia");
-  itunesCache.set(song.t, best);
-  return best;
+  if (!best) throw new Error("sem prévia confiável");
+  const meta = { url: best.previewUrl, track: best.trackName, album: best.collectionName };
+  itunesCache.set(song.t, meta);
+  return meta;
 }
 
 let ytApi = null;
@@ -255,8 +271,8 @@ let ready = [], filling = 0, taken = 0, gen = 0, waiters = [];
 
 async function prepare(song) {
   if (song.yt) return { song };
-  const src = song.src || await resolvePreview(song);
-  const a = new Audio(); a.preload = "auto"; a.src = src;
+  const meta = song.src ? { url: song.src } : await resolvePreview(song);
+  const a = new Audio(); a.preload = "auto"; a.src = meta.url;
   await new Promise((ok, fail) => {
     const t = setTimeout(() => fail(new Error("tempo esgotado")), 15000);
     a.oncanplaythrough = () => { clearTimeout(t); ok(); };
@@ -264,7 +280,7 @@ async function prepare(song) {
     a.load();
   });
   a.currentTime = song.start || 0;
-  return { song, audio: a };
+  return { song, audio: a, meta };
 }
 function wake() { waiters.splice(0).forEach(r => r()); }
 function topUp() {
@@ -289,7 +305,8 @@ async function takeNext() {
 }
 
 /* ---------- jogo ---------- */
-let queue = [], round = 0, score = 0, song = null, phase = "idle";
+let queue = [], round = 0, score = 0, song = null, played = null, phase = "idle";
+let log = [];
 let tries = 0, hints = { album: false, year: false }, t0 = 0, listened = 0, limitTimer = null;
 
 const screens = { start: $("#start"), game: $("#game"), end: $("#end") };
@@ -305,7 +322,7 @@ function renderBest() { const b = bestScore(); $("#best").textContent = b ? "Seu
 
 function startGame() {
   gen++; ready = []; filling = 0; taken = 0; waiters = [];
-  queue = shuffle([...SONGS]); round = 0; score = 0;
+  queue = shuffle([...SONGS]); round = 0; score = 0; log = [];
   $("#score").textContent = 0;
   show("game"); nextRound();
 }
@@ -327,7 +344,7 @@ async function nextRound() {
   while (!ok) {
     const item = await takeNext();
     if (!item) { setStatus("Não consegui carregar áudio. Verifique a conexão e recarregue."); return; }
-    try { await Player.use(item); song = item.song; ok = true; } catch (e) { console.warn("Pulando", item.song.t, e.message); }
+    try { await Player.use(item); song = item.song; played = item.meta || null; ok = true; } catch (e) { console.warn("Pulando", item.song.t, e.message); }
   }
 
   round++;
@@ -388,12 +405,14 @@ function finish(correct, gaveUp) {
   phase = "result";
   const pts = correct ? pointsNow() : 0;
   score += pts; $("#score").textContent = score;
+  log.push({ t: song.t, a: song.a, y: song.y, ok: correct, gaveUp: !!gaveUp, pts, sec: listened, tries, hints: { ...hints } });
   $("#answer").classList.remove("on");
   const r = $("#result"); r.classList.add("on", correct ? "ok" : "no");
   $("#rVerdict").textContent = correct ? "Acertou!" : (gaveUp ? "Sem resposta. Era:" : "Não foi dessa vez. Era:");
   $("#rTitle").textContent = song.t;
   $("#rInfo").textContent = song.a + ", " + song.y;
   $("#rPts").textContent = correct ? "+" + pts + " pontos" : "0 pontos";
+  $("#rPlayed").textContent = played && played.track ? "Prévia tocada: " + played.track + " (" + played.album + ")" : "";
   $("#next").textContent = round >= ROUNDS ? "Ver resultado" : "Próxima";
   setStatus(""); $("#next").focus();
 }
@@ -415,7 +434,21 @@ function endGame() {
   if (isBest) saveBest(score);
   $("#finalScore").textContent = score;
   $("#finalMsg").textContent = isBest ? "Novo recorde!" : "Seu recorde: " + prev + " pontos.";
-  renderBest();
+  renderBest(); renderRecap();
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function renderRecap() {
+  const hits = log.filter(r => r.ok).length;
+  $("#recapHead").textContent = log.length ? hits + " de " + log.length + " acertos" : "";
+  $("#recap").innerHTML = log.map(r => {
+    const bits = [r.sec ? "parou em " + r.sec.toFixed(1) + "s" : "", r.gaveUp ? "não soube" : (r.tries > 1 ? "2 tentativas" : "")];
+    const used = [r.hints.album ? "álbum" : "", r.hints.year ? "ano" : ""].filter(Boolean);
+    if (used.length) bits.push("dica: " + used.join(" e "));
+    return `<li class="${r.ok ? "ok" : "no"}"><div><b>${esc(r.t)}</b>` +
+      `<span class="muted">${esc(r.a)}, ${r.y}</span>` +
+      `<span class="muted">${bits.filter(Boolean).join(", ")}</span></div><strong>${r.pts}</strong></li>`;
+  }).join("");
 }
 
 /* ---------- eventos ---------- */
