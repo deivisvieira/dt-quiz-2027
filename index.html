@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dream Theater: pare e responda</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#1a1638; --surface:#241f52; --line:#3a3380;
+  --text:#f0ecfa; --muted:#a8a2cf;
+  --stop:#ff5a7a; --gold:#f5c451; --ok:#6fe3a5; --bad:#ff8a8a;
+  --display:"Bricolage Grotesque",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:400 1.0625rem/1.5 var(--body);min-height:100vh;min-height:100dvh;display:flex;justify-content:center}
+main{width:100%;max-width:640px;padding:1.5rem 1.25rem 3rem;display:flex;flex-direction:column}
+h1,h2{font-family:var(--display);font-weight:800;line-height:1.02;margin:0;letter-spacing:-.02em}
+h1{font-size:clamp(2.6rem,11vw,4.2rem)}
+h2{font-size:2rem}
+p{margin:.75rem 0}
+.muted{color:var(--muted)}
+.screen{display:none;flex-direction:column;gap:1.25rem;flex:1}
+.screen.on{display:flex}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+
+.btn{background:var(--gold);color:#2a2000;border:0;border-radius:999px;padding:.85rem 1.6rem;font-weight:600}
+.btn.ghost{background:transparent;color:var(--text);border:1.5px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+
+/* início */
+#start{justify-content:center;gap:1.5rem}
+#start ul{margin:0;padding-left:1.1rem;color:var(--muted)}
+#start li{margin:.3rem 0}
+
+/* jogo */
+.bar{display:flex;justify-content:space-between;align-items:baseline;color:var(--muted);font-variant-numeric:tabular-nums}
+.bar strong{color:var(--text);font-family:var(--display);font-size:1.4rem}
+.stage{display:flex;flex-direction:column;align-items:center;gap:1.25rem;padding:1rem 0}
+#stop{width:min(62vw,230px);aspect-ratio:1;border-radius:50%;border:0;background:var(--stop);color:#2b0610;
+  font:800 2rem var(--display);letter-spacing:-.01em;box-shadow:0 0 0 10px rgba(255,90,122,.18);transition:transform .08s}
+#stop:active{transform:scale(.96)}
+#stop:disabled{background:var(--surface);color:var(--muted);box-shadow:0 0 0 10px rgba(58,51,128,.35);cursor:default}
+.eq{display:flex;align-items:flex-end;gap:4px;height:48px}
+.eq i{display:block;width:6px;height:var(--h);background:var(--line);border-radius:3px;transform-origin:bottom}
+.stage.playing .eq i{background:var(--stop);animation:bounce .9s ease-in-out infinite alternate;animation-delay:var(--d)}
+@keyframes bounce{from{transform:scaleY(.25)}to{transform:scaleY(1)}}
+@media (prefers-reduced-motion:reduce){.stage.playing .eq i{animation:none}}
+#status{min-height:1.6em;color:var(--muted);text-align:center}
+
+.hints{display:flex;gap:.6rem;flex-wrap:wrap}
+.hint{background:var(--surface);border:1.5px solid var(--line);border-radius:12px;padding:.55rem .9rem;flex:1 1 150px;text-align:left}
+.hint small{display:block;color:var(--muted)}
+.hint.used{border-color:var(--gold);cursor:default}
+.hint:disabled:not(.used){opacity:.45;cursor:default}
+
+#answer{display:none;gap:.6rem;flex-direction:column}
+#answer.on{display:flex}
+#answer .row{display:flex;gap:.6rem}
+#guess{flex:1;min-width:0;background:var(--surface);border:1.5px solid var(--line);border-radius:12px;color:var(--text);font:inherit;padding:.8rem 1rem}
+#guess::placeholder{color:var(--muted)}
+#msg{min-height:1.5em;color:var(--bad)}
+
+#result{display:none;background:var(--surface);border-radius:16px;padding:1.25rem;flex-direction:column;gap:.4rem}
+#result.on{display:flex}
+#result .title{font:800 1.7rem/1.1 var(--display)}
+#result.ok{border-left:6px solid var(--ok)}
+#result.no{border-left:6px solid var(--bad)}
+#result .pts{font-weight:600}
+#result .btn{align-self:flex-start;margin-top:.6rem}
+
+/* fim */
+#end{justify-content:center;gap:1.25rem}
+.final{font:800 clamp(3.5rem,18vw,6rem)/1 var(--display);color:var(--gold)}
+#ytbox{position:absolute;left:-9999px;width:1px;height:1px}
+</style>
+</head>
+<body>
+<main>
+
+<section id="start" class="screen on">
+  <h1>Dream Theater:<br>pare e responda</h1>
+  <p class="muted">A música toca. Aperte <b>Parar</b> assim que reconhecer e digite o nome.</p>
+  <ul>
+    <li>Quanto mais cedo você parar, mais pontos ganha.</li>
+    <li>Cada dica (álbum, ano) tira pontos.</li>
+    <li>Você tem 2 tentativas por música. Errar na primeira corta o prêmio pela metade.</li>
+  </ul>
+  <div><button class="btn" id="go">Começar (10 músicas)</button></div>
+  <p class="muted" id="best"></p>
+</section>
+
+<section id="game" class="screen">
+  <div class="bar"><span id="roundLabel"></span><span>Pontos <strong id="score">0</strong></span></div>
+
+  <div class="stage" id="stage">
+    <div class="eq" id="eq" aria-hidden="true"></div>
+    <button id="stop" disabled>Parar</button>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+
+  <div class="hints">
+    <button class="hint" id="hAlbum" disabled>Dica: álbum <small>−150 pontos</small></button>
+    <button class="hint" id="hYear" disabled>Dica: ano <small>−100 pontos</small></button>
+  </div>
+
+  <form id="answer" autocomplete="off">
+    <div class="row">
+      <input id="guess" type="text" placeholder="Nome da música" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Nome da música">
+      <button class="btn" type="submit">Responder</button>
+    </div>
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <span id="msg" role="alert"></span>
+      <button class="btn ghost" type="button" id="giveup">Não sei</button>
+    </div>
+  </form>
+
+  <div id="result">
+    <div class="muted" id="rVerdict"></div>
+    <div class="title" id="rTitle"></div>
+    <div id="rInfo" class="muted"></div>
+    <div class="pts" id="rPts"></div>
+    <button class="btn" id="next">Próxima</button>
+  </div>
+</section>
+
+<section id="end" class="screen">
+  <h2>Fim de jogo</h2>
+  <div class="final" id="finalScore">0</div>
+  <p id="finalMsg" class="muted"></p>
+  <div><button class="btn" id="again">Jogar de novo</button></div>
+</section>
+
+</main>
+<div id="ytbox"></div>
+
+<script src="songs.js"></script>
+<script>
+"use strict";
+/* ---------- utilidades ---------- */
+const $ = s => document.querySelector(s);
+const ROUNDS = 10, MAX_LISTEN = 45;           // segundos máximos de áudio por rodada
+const HINT_COST = { album: 150, year: 100 };
+
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function norm(str) {
+  return str.toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\(.*?\)/g, " ")
+    .replace(/&/g, " and ")
+    .replace(/\bpart\b/g, "pt")
+    .replace(/[^a-z0-9 ]+/g, "")
+    .replace(/\s+/g, " ").trim()
+    .replace(/^the /, "");
+}
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+function accepted(song) {
+  const names = [song.t, ...(song.alt || [])];
+  const base = song.t.replace(/\s+pt\.?.*$/i, "");
+  if (base !== song.t) names.push(base);
+  return [...new Set(names.map(norm))];
+}
+function isCorrect(song, guess) {
+  const g = norm(guess); if (!g) return false;
+  return accepted(song).some(t => {
+    if (g === t || g.replace(/ /g, "") === t.replace(/ /g, "")) return true;
+    const tol = t.length < 5 ? 0 : Math.floor(t.length / 6);
+    return lev(g, t) <= tol;
+  });
+}
+
+/* ---------- player ---------- */
+const itunesCache = new Map();
+async function resolvePreview(song) {
+  if (itunesCache.has(song.t)) return itunesCache.get(song.t);
+  const url = "https://itunes.apple.com/search?entity=song&limit=25&term=" + encodeURIComponent("Dream Theater " + song.t);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("iTunes " + res.status);
+  const { results } = await res.json();
+  const want = norm(song.t), album = norm(song.a);
+  let best = null, bestScore = 0;
+  for (const r of results) {
+    if (!/dream theater/i.test(r.artistName) || !r.previewUrl) continue;
+    const name = norm(r.trackName); let sc = 0;
+    if (name === want) sc += 3; else if (name.startsWith(want) || want.startsWith(name)) sc += 1; else continue;
+    if (norm(r.collectionName || "").startsWith(album.slice(0, 12))) sc += 3;
+    if (/live|demo|instrumental|remaster.*live/i.test(r.trackName + " " + r.collectionName)) sc -= 4;
+    if (sc > bestScore) { best = r.previewUrl; bestScore = sc; }
+  }
+  if (!best) throw new Error("sem prévia");
+  itunesCache.set(song.t, best);
+  return best;
+}
+
+let ytApi = null;
+const loadYT = () => ytApi || (ytApi = new Promise(res => {
+  window.onYouTubeIframeAPIReady = res;
+  const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+}));
+
+const Player = {
+  audio: new Audio(), yt: null, mode: null, onPlaying: () => {}, onEnded: () => {},
+  // Recebe um item já preparado pelo buffer e o deixa pronto para tocar
+  async use(item) {
+    this.pause(); this.mode = null;
+    if (item.audio) {
+      this.audio = item.audio;
+      this.audio.onplaying = () => this.onPlaying();
+      this.audio.onended = () => this.onEnded();
+      this.mode = "audio";
+    } else {                                   // YouTube: não dá para pré-carregar, carrega sob demanda
+      await loadYT();
+      if (this.yt) { try { this.yt.destroy(); } catch (e) {} this.yt = null; }
+      $("#ytbox").innerHTML = '<div id="ytp"></div>';
+      await new Promise((ok, fail) => {
+        this.yt = new YT.Player("ytp", {
+          videoId: item.song.yt, width: 1, height: 1,
+          playerVars: { start: item.song.start || 0, controls: 0, playsinline: 1 },
+          events: {
+            onReady: () => ok(),
+            onError: () => fail(new Error("YouTube")),
+            onStateChange: e => { if (e.data === 1) this.onPlaying(); if (e.data === 0) this.onEnded(); }
+          }
+        });
+      });
+      this.mode = "yt";
+    }
+  },
+  play() {
+    if (this.mode === "yt") { this.yt.playVideo(); return Promise.resolve(); }
+    return this.audio.play();                  // rejeita se o navegador bloquear
+  },
+  pause() { try { if (this.mode === "yt") this.yt.pauseVideo(); else this.audio.pause(); } catch (e) {} }
+};
+
+/* ---------- buffer de músicas pré-carregadas ---------- */
+const BUFFER = 6;        // quantas músicas ficam prontas à frente (ajuste aqui)
+const PARALLEL = 3;      // downloads simultâneos (a API do iTunes limita ~20 buscas/min)
+let ready = [], filling = 0, taken = 0, gen = 0, waiters = [];
+
+async function prepare(song) {
+  if (song.yt) return { song };
+  const src = song.src || await resolvePreview(song);
+  const a = new Audio(); a.preload = "auto"; a.src = src;
+  await new Promise((ok, fail) => {
+    const t = setTimeout(() => fail(new Error("tempo esgotado")), 15000);
+    a.oncanplaythrough = () => { clearTimeout(t); ok(); };
+    a.onerror = () => { clearTimeout(t); fail(new Error("áudio")); };
+    a.load();
+  });
+  a.currentTime = song.start || 0;
+  return { song, audio: a };
+}
+function wake() { waiters.splice(0).forEach(r => r()); }
+function topUp() {
+  const g = gen;
+  while (filling < PARALLEL && ready.length + filling < BUFFER &&
+         taken + ready.length + filling < ROUNDS && queue.length) {
+    const song = queue.shift(); filling++;
+    prepare(song)
+      .then(item => { if (g === gen) ready.push(item); })
+      .catch(e => console.warn("Pulando", song.t, e.message))
+      .finally(() => { if (g === gen) { filling--; topUp(); wake(); } });
+  }
+}
+async function takeNext() {
+  topUp();
+  while (!ready.length) {
+    if (!filling && !queue.length) return null;
+    await new Promise(r => waiters.push(r));
+  }
+  const item = ready.shift(); taken++; topUp();
+  return item;
+}
+
+/* ---------- jogo ---------- */
+let queue = [], round = 0, score = 0, song = null, phase = "idle";
+let tries = 0, hints = { album: false, year: false }, t0 = 0, listened = 0, limitTimer = null;
+
+const screens = { start: $("#start"), game: $("#game"), end: $("#end") };
+const show = name => Object.entries(screens).forEach(([k, el]) => el.classList.toggle("on", k === name));
+const setStatus = t => $("#status").textContent = t;
+
+$("#eq").innerHTML = Array.from({ length: 28 }, () =>
+  `<i style="--h:${12 + Math.random() * 36}px;--d:-${(Math.random() * 0.9).toFixed(2)}s"></i>`).join("");
+
+function bestScore() { try { return +localStorage.getItem("dtq-best") || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem("dtq-best", v); } catch (e) {} }
+function renderBest() { const b = bestScore(); $("#best").textContent = b ? "Seu recorde: " + b + " pontos" : ""; }
+
+function startGame() {
+  gen++; ready = []; filling = 0; taken = 0; waiters = [];
+  queue = shuffle([...SONGS]); round = 0; score = 0;
+  $("#score").textContent = 0;
+  show("game"); nextRound();
+}
+
+async function nextRound() {
+  if (round >= ROUNDS) return endGame();
+  phase = "loading"; tries = 0; hints = { album: false, year: false };
+  $("#result").classList.remove("on", "ok", "no");
+  $("#answer").classList.remove("on");
+  $("#msg").textContent = ""; $("#guess").value = "";
+  $("#stage").classList.remove("playing");
+  const stop = $("#stop"); stop.disabled = true; stop.hidden = false; stop.textContent = "Parar";
+  for (const id of ["hAlbum", "hYear"]) $("#" + id).disabled = true;
+  resetHintLabels();
+  $("#roundLabel").textContent = "Música " + (round + 1) + " de " + ROUNDS;
+  setStatus(ready.length ? "" : "Carregando músicas…");
+
+  let ok = false;
+  while (!ok) {
+    const item = await takeNext();
+    if (!item) { setStatus("Não consegui carregar áudio. Verifique a conexão e recarregue."); return; }
+    try { await Player.use(item); song = item.song; ok = true; } catch (e) { console.warn("Pulando", item.song.t, e.message); }
+  }
+
+  round++;
+  $("#roundLabel").textContent = "Música " + round + " de " + ROUNDS;
+  Player.onPlaying = () => {
+    if (phase !== "loading" && phase !== "blocked") return;
+    phase = "playing"; t0 = performance.now();
+    $("#stage").classList.add("playing"); stop.textContent = "Parar"; stop.disabled = false; stop.focus();
+    $("#hAlbum").disabled = false; $("#hYear").disabled = false;
+    setStatus("Tocando… aperte Parar quando reconhecer.");
+    limitTimer = setTimeout(() => stopListening(true), MAX_LISTEN * 1000);
+  };
+  Player.onEnded = () => { if (phase === "playing") stopListening(true); };
+  tryPlay();
+}
+
+function tryPlay() {
+  Player.play().catch(() => {          // navegador bloqueou o início automático
+    phase = "blocked";
+    const stop = $("#stop"); stop.textContent = "Tocar"; stop.disabled = false;
+    setStatus("O navegador pediu um toque para liberar o som.");
+  });
+}
+
+function stopListening(auto) {
+  if (phase !== "playing") return;
+  clearTimeout(limitTimer);
+  listened = (performance.now() - t0) / 1000;
+  Player.pause(); phase = "guessing";
+  $("#stage").classList.remove("playing");
+  $("#stop").disabled = true;
+  setStatus(auto ? "O trecho acabou. Qual é a música?" : "Parou em " + listened.toFixed(1) + "s. Qual é a música?");
+  $("#answer").classList.add("on"); $("#guess").focus();
+}
+
+function resetHintLabels() {
+  $("#hAlbum").className = "hint"; $("#hYear").className = "hint";
+  $("#hAlbum").innerHTML = "Dica: álbum <small>−" + HINT_COST.album + " pontos</small>";
+  $("#hYear").innerHTML = "Dica: ano <small>−" + HINT_COST.year + " pontos</small>";
+}
+function useHint(kind) {
+  if (!["playing", "guessing"].includes(phase) || hints[kind]) return;
+  hints[kind] = true;
+  const el = $(kind === "album" ? "#hAlbum" : "#hYear");
+  el.classList.add("used");
+  el.innerHTML = kind === "album" ? "Álbum <small>" + song.a + "</small>" : "Ano <small>" + song.y + "</small>";
+}
+
+function pointsNow() {
+  let p = Math.max(300, 1000 - Math.round(listened * 30));
+  if (hints.album) p -= HINT_COST.album;
+  if (hints.year) p -= HINT_COST.year;
+  p = Math.max(50, p);
+  return tries > 1 ? Math.round(p / 2) : p;
+}
+
+function finish(correct, gaveUp) {
+  phase = "result";
+  const pts = correct ? pointsNow() : 0;
+  score += pts; $("#score").textContent = score;
+  $("#answer").classList.remove("on");
+  const r = $("#result"); r.classList.add("on", correct ? "ok" : "no");
+  $("#rVerdict").textContent = correct ? "Acertou!" : (gaveUp ? "Sem resposta. Era:" : "Não foi dessa vez. Era:");
+  $("#rTitle").textContent = song.t;
+  $("#rInfo").textContent = song.a + ", " + song.y;
+  $("#rPts").textContent = correct ? "+" + pts + " pontos" : "0 pontos";
+  $("#next").textContent = round >= ROUNDS ? "Ver resultado" : "Próxima";
+  setStatus(""); $("#next").focus();
+}
+
+function submitGuess(e) {
+  e.preventDefault();
+  if (phase !== "guessing") return;
+  const g = $("#guess").value.trim(); if (!g) return;
+  tries++;
+  if (isCorrect(song, g)) return finish(true);
+  if (tries >= 2) return finish(false);
+  $("#msg").textContent = "Não é essa. Última tentativa.";
+  $("#guess").select();
+}
+
+function endGame() {
+  phase = "idle"; gen++; ready = []; queue = []; filling = 0; show("end");
+  const prev = bestScore(), isBest = score > prev;
+  if (isBest) saveBest(score);
+  $("#finalScore").textContent = score;
+  $("#finalMsg").textContent = isBest ? "Novo recorde!" : "Seu recorde: " + prev + " pontos.";
+  renderBest();
+}
+
+/* ---------- eventos ---------- */
+$("#go").onclick = startGame;
+$("#again").onclick = () => { show("start"); renderBest(); };
+$("#stop").onclick = () => { if (phase === "blocked") { setStatus(""); tryPlay(); } else stopListening(false); };
+$("#hAlbum").onclick = () => useHint("album");
+$("#hYear").onclick = () => useHint("year");
+$("#giveup").onclick = () => phase === "guessing" && finish(false, true);
+$("#answer").onsubmit = submitGuess;
+$("#next").onclick = nextRound;
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" && phase === "playing") { e.preventDefault(); stopListening(false); }
+});
+renderBest();
+</script>
+</body>
+</html>
