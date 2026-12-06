@@ -172,7 +172,15 @@ button{font:inherit;color:inherit;cursor:pointer}
 </main>
 <div id="ytbox"></div>
 
-<script src="songs.js"></script>
+<script src="songs.js?v=4"></script>
+<script>
+/* Se o songs.js não carregou (arquivo ausente, nome errado ou versão antiga em cache), avisa na tela em vez de quebrar em silêncio. */
+if (typeof SONGS === "undefined" || typeof ERAS === "undefined" || typeof A === "undefined") {
+  document.body.innerHTML = '<main><h1 style="font-size:2rem">songs.js não carregou</h1>' +
+    '<p>Confirme que <b>songs.js</b> (versão nova, com a lista ERAS) está na mesma pasta do index.html, ' +
+    'com esse nome exato (o GitHub Pages diferencia maiúsculas de minúsculas). Depois recarregue com Ctrl+Shift+R.</p></main>';
+}
+</script>
 <script>
 "use strict";
 /* ---------- utilidades ---------- */
