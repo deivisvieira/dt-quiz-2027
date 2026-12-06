@@ -38,6 +38,19 @@ button{font:inherit;color:inherit;cursor:pointer}
 #start ul{margin:0;padding-left:1.1rem;color:var(--muted)}
 #start li{margin:.3rem 0}
 
+/* eras e álbuns */
+#eras{display:flex;flex-direction:column;gap:.6rem}
+.era{border:1.5px solid var(--line);border-radius:14px;padding:.6rem .9rem;margin:0;background:var(--surface)}
+.era label{display:flex;gap:.6rem;align-items:baseline;cursor:pointer}
+.era input{accent-color:var(--gold);width:1.05rem;height:1.05rem;flex:none;transform:translateY(.15rem)}
+.era .head b{font-family:var(--display);font-size:1.1rem}
+.era .head span{font-size:.9rem}
+.era .albums{display:flex;flex-direction:column;gap:.15rem;margin:.4rem 0 .1rem 1.65rem;font-size:.95rem}
+.era .albums small{color:var(--muted)}
+.picker-actions{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+.picker-actions .btn{padding:.4rem 1rem;font-size:.9rem}
+#pool{color:var(--muted);font-size:.95rem}
+
 /* jogo */
 .bar{display:flex;justify-content:space-between;align-items:baseline;color:var(--muted);font-variant-numeric:tabular-nums}
 .bar strong{color:var(--text);font-family:var(--display);font-size:1.4rem}
@@ -99,7 +112,16 @@ button{font:inherit;color:inherit;cursor:pointer}
     <li>Cada dica (álbum, ano) tira pontos.</li>
     <li>Você tem 2 tentativas por música. Errar na primeira corta o prêmio pela metade.</li>
   </ul>
-  <div><button class="btn" id="go">Começar (10 músicas)</button></div>
+  <div>
+    <h2 style="font-size:1.4rem;margin-bottom:.6rem">Escolha os álbuns</h2>
+    <div id="eras"></div>
+    <div class="picker-actions" style="margin-top:.7rem">
+      <button class="btn ghost" type="button" id="selAll">Marcar tudo</button>
+      <button class="btn ghost" type="button" id="selNone">Limpar</button>
+      <span id="pool"></span>
+    </div>
+  </div>
+  <div><button class="btn" id="go">Começar</button></div>
   <p class="muted" id="best"></p>
 </section>
 
@@ -155,7 +177,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 "use strict";
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
-const ROUNDS = 10, MAX_LISTEN = 45;           // segundos máximos de áudio por rodada
+let ROUNDS = 10;
+const MAX_ROUNDS = 10, MAX_LISTEN = 45;           // segundos máximos de áudio por rodada
 const HINT_COST = { album: 150, year: 100 };
 
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -210,7 +233,11 @@ async function resolvePreview(song) {
   let best = null, bestScore = -1;
   for (const r of results) {
     // só aceita: artista exatamente "Dream Theater" + título exatamente igual (ou apelido aceito) + com prévia
-    if (!r.previewUrl || norm(r.artistName) !== "dream theater" || !wants.includes(norm(r.trackName))) continue;
+    if (!r.previewUrl || norm(r.artistName) !== "dream theater") continue;
+    const tail = r.trackName.replace(/^.*?:\s*/, "").replace(/^[IVX]+\.\s*/, "");   // "Scene Two: I. Overture 1928" -> "Overture 1928"
+    const names = [norm(r.trackName), norm(tail)];
+    const partOfEpic = r.trackName.toLowerCase().startsWith(song.t.toLowerCase() + ":");  // "Six Degrees...: I. Overture"
+    if (!names.some(n => wants.includes(n)) && !partOfEpic) continue;
     const col = norm(r.collectionName || "");
     let sc = 0;
     if (col && (col === album || col.startsWith(album.slice(0, 14)) || album.startsWith(col.slice(0, 14)))) sc += 5;
@@ -322,7 +349,10 @@ function renderBest() { const b = bestScore(); $("#best").textContent = b ? "Seu
 
 function startGame() {
   gen++; ready = []; filling = 0; taken = 0; waiters = [];
-  queue = shuffle([...SONGS]); round = 0; score = 0; log = [];
+  queue = shuffle(SONGS.filter(x => selected.has(x.k) && !x.ex));
+  if (!queue.length) return;
+  ROUNDS = Math.min(MAX_ROUNDS, queue.length);
+  round = 0; score = 0; log = [];
   $("#score").textContent = 0;
   show("game"); nextRound();
 }
@@ -343,7 +373,7 @@ async function nextRound() {
   let ok = false;
   while (!ok) {
     const item = await takeNext();
-    if (!item) { setStatus("Não consegui carregar áudio. Verifique a conexão e recarregue."); return; }
+    if (!item) { if (round > 0) return endGame(); setStatus("Não consegui carregar áudio. Verifique a conexão e recarregue."); return; }
     try { await Player.use(item); song = item.song; played = item.meta || null; ok = true; } catch (e) { console.warn("Pulando", item.song.t, e.message); }
   }
 
@@ -463,6 +493,47 @@ $("#next").onclick = nextRound;
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && phase === "playing") { e.preventDefault(); stopListening(false); }
 });
+/* ---------- seleção de álbuns ---------- */
+const ALL_ALBUMS = ERAS.flatMap(e => e.albums);
+let selected = new Set(ALL_ALBUMS);
+try {
+  const saved = JSON.parse(localStorage.getItem("dtq-albums") || "null");
+  if (Array.isArray(saved)) selected = new Set(saved.filter(k => ALL_ALBUMS.includes(k)));
+} catch (e) {}
+const inPool = x => selected.has(x.k) && !x.ex;
+const countBy = k => SONGS.filter(x => x.k === k && !x.ex).length;
+
+function renderPicker() {
+  $("#eras").innerHTML = ERAS.map(e => `
+    <fieldset class="era">
+      <label class="head"><input type="checkbox" data-era="${e.id}"><span><b>${esc(e.nome)}</b><br><span class="muted">${esc(e.info)}</span></span></label>
+      <div class="albums">${e.albums.map(k => `
+        <label><input type="checkbox" data-album="${k}"><span>${esc(A[k][0])} <small>${A[k][1]}, ${countBy(k)} músicas</small></span></label>`).join("")}
+      </div>
+    </fieldset>`).join("");
+  syncPicker();
+}
+function syncPicker() {
+  document.querySelectorAll("[data-album]").forEach(c => c.checked = selected.has(c.dataset.album));
+  ERAS.forEach(e => {
+    const c = document.querySelector(`[data-era="${e.id}"]`), n = e.albums.filter(k => selected.has(k)).length;
+    c.checked = n === e.albums.length; c.indeterminate = n > 0 && n < e.albums.length;
+  });
+  const pool = SONGS.filter(inPool).length;
+  $("#go").disabled = pool === 0;
+  $("#go").textContent = pool ? "Começar (" + Math.min(MAX_ROUNDS, pool) + " músicas)" : "Escolha ao menos um álbum";
+  $("#pool").textContent = pool ? pool + " músicas no sorteio" + (pool < MAX_ROUNDS ? " (partida mais curta)" : "") : "";
+  try { localStorage.setItem("dtq-albums", JSON.stringify([...selected])); } catch (e) {}
+}
+$("#eras").addEventListener("change", ev => {
+  const t = ev.target;
+  if (t.dataset.album) t.checked ? selected.add(t.dataset.album) : selected.delete(t.dataset.album);
+  if (t.dataset.era) ERAS.find(e => e.id === t.dataset.era).albums.forEach(k => t.checked ? selected.add(k) : selected.delete(k));
+  syncPicker();
+});
+$("#selAll").onclick = () => { selected = new Set(ALL_ALBUMS); syncPicker(); };
+$("#selNone").onclick = () => { selected = new Set(); syncPicker(); };
+renderPicker();
 renderBest();
 </script>
 </body>
