@@ -50,6 +50,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .picker-actions{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
 .picker-actions .btn{padding:.4rem 1rem;font-size:.9rem}
 #pool{color:var(--muted);font-size:.95rem}
+.chips{display:flex;gap:.5rem;flex-wrap:wrap}
+.chips label{position:relative}
+.chips input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.chips span{display:block;padding:.5rem 1rem;border:1.5px solid var(--line);border-radius:999px;background:var(--surface);min-width:3.2rem;text-align:center}
+.chips input:checked+span{background:var(--gold);color:#2a2000;border-color:var(--gold);font-weight:600}
+.chips input:focus-visible+span{outline:3px solid var(--gold);outline-offset:3px}
 
 /* jogo */
 .bar{display:flex;justify-content:space-between;align-items:baseline;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -98,6 +104,15 @@ button{font:inherit;color:inherit;cursor:pointer}
 #recap li div{display:flex;flex-direction:column;min-width:0}
 #recap li span{font-size:.9rem}
 #recap li strong{font:800 1.2rem var(--display);font-variant-numeric:tabular-nums}
+.btns{display:flex;gap:.6rem;flex-wrap:wrap}
+#vs{font:800 1.3rem/1.2 var(--display)}
+#challengeBox{background:var(--surface);border-radius:16px;padding:1rem 1.1rem;display:flex;flex-direction:column;gap:.6rem}
+#challengeBox h3{margin:0;font:800 1.2rem var(--display)}
+#challengeBox p{margin:0}
+#challengeBox input{background:var(--bg);border:1.5px solid var(--line);border-radius:10px;color:var(--text);font:inherit;padding:.6rem .8rem;min-width:0}
+#challengeBox .row{display:flex;gap:.5rem;flex-wrap:wrap}
+#linkOut{flex:1 1 220px;font-size:.85rem}
+#copied{min-height:1.2em;color:var(--ok);font-size:.9rem}
 #ytbox{position:absolute;left:-9999px;width:1px;height:1px}
 </style>
 </head>
@@ -121,8 +136,22 @@ button{font:inherit;color:inherit;cursor:pointer}
       <span id="pool"></span>
     </div>
   </div>
+  <div>
+    <h2 style="font-size:1.4rem;margin-bottom:.6rem">Músicas por quiz</h2>
+    <div class="chips" id="counts" role="radiogroup" aria-label="Músicas por quiz"></div>
+  </div>
   <div><button class="btn" id="go">Começar</button></div>
   <p class="muted" id="best"></p>
+</section>
+
+<section id="challenge" class="screen" style="justify-content:center">
+  <h1 style="font-size:clamp(2.2rem,10vw,3.4rem)">Você foi desafiado!</h1>
+  <p id="chText" style="font-size:1.2rem"></p>
+  <p class="muted" id="chNote"></p>
+  <div class="btns">
+    <button class="btn" id="accept">Aceitar o desafio</button>
+    <button class="btn ghost" id="freeMode">Jogar no modo livre</button>
+  </div>
 </section>
 
 <section id="game" class="screen">
@@ -164,6 +193,18 @@ button{font:inherit;color:inherit;cursor:pointer}
   <h2>Fim de jogo</h2>
   <div class="final" id="finalScore">0</div>
   <p id="finalMsg" class="muted"></p>
+  <div id="vs"></div>
+  <div id="challengeBox">
+    <h3>Desafie alguém</h3>
+    <p class="muted">Quem abrir o link joga as mesmas músicas, na mesma ordem, e vê o seu placar.</p>
+    <input id="myName" type="text" maxlength="20" placeholder="Seu nome (opcional)" aria-label="Seu nome">
+    <div class="row">
+      <input id="linkOut" type="text" readonly aria-label="Link do desafio">
+      <button class="btn" id="copy" type="button">Copiar link</button>
+      <button class="btn ghost" id="share" type="button" hidden>Compartilhar</button>
+    </div>
+    <span id="copied" role="status"></span>
+  </div>
   <h3 id="recapHead"></h3>
   <ol id="recap"></ol>
   <div><button class="btn" id="again">Jogar de novo</button></div>
@@ -419,7 +460,7 @@ if (typeof SONGS === "undefined" || typeof ERAS === "undefined" || typeof A === 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
 let ROUNDS = 10;
-const MAX_ROUNDS = 10, MAX_LISTEN = 45;           // segundos máximos de áudio por rodada
+const MAX_LISTEN = 45;           // segundos máximos de áudio por rodada
 const HINT_COST = { album: 150, year: 100 };
 
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -574,25 +615,37 @@ async function takeNext() {
 
 /* ---------- jogo ---------- */
 let queue = [], round = 0, score = 0, song = null, played = null, phase = "idle";
+// id curto e estável de cada música (hash de álbum+título), usado nos links de desafio
+const sid = x => {
+  let h = 5381; const str = x.k + "|" + x.t;
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return (h % 60466176).toString(36).padStart(5, "0");      // 36^5, sempre 5 caracteres
+};
 let log = [];
 let tries = 0, hints = { album: false, year: false }, t0 = 0, listened = 0, limitTimer = null;
 
-const screens = { start: $("#start"), game: $("#game"), end: $("#end") };
+const screens = { start: $("#start"), challenge: $("#challenge"), game: $("#game"), end: $("#end") };
 const show = name => Object.entries(screens).forEach(([k, el]) => el.classList.toggle("on", k === name));
 const setStatus = t => $("#status").textContent = t;
 
 $("#eq").innerHTML = Array.from({ length: 28 }, () =>
   `<i style="--h:${12 + Math.random() * 36}px;--d:-${(Math.random() * 0.9).toFixed(2)}s"></i>`).join("");
 
-function bestScore() { try { return +localStorage.getItem("dtq-best") || 0; } catch (e) { return 0; } }
-function saveBest(v) { try { localStorage.setItem("dtq-best", v); } catch (e) {} }
-function renderBest() { const b = bestScore(); $("#best").textContent = b ? "Seu recorde: " + b + " pontos" : ""; }
+// recorde separado por tamanho de quiz (5 músicas não se compara com 30)
+function bestScore(n) { try { return +localStorage.getItem("dtq-best-" + n) || 0; } catch (e) { return 0; } }
+function saveBest(n, v) { try { localStorage.setItem("dtq-best-" + n, v); } catch (e) {} }
+function renderBest() {
+  const n = Math.min(wanted(), SONGS.filter(inPool).length), b = n ? bestScore(n) : 0;
+  $("#best").textContent = b ? "Seu recorde em " + n + " músicas: " + b + " pontos" : "";
+}
 
-function startGame() {
+let activeChallenge = null;
+function startGame(custom, challenge) {
   gen++; ready = []; filling = 0; taken = 0; waiters = [];
-  queue = shuffle(SONGS.filter(x => selected.has(x.k) && !x.ex));
+  activeChallenge = custom ? challenge : null;
+  queue = custom ? [...custom] : shuffle(SONGS.filter(x => selected.has(x.k) && !x.ex));   // desafio: mesma ordem
   if (!queue.length) return;
-  ROUNDS = Math.min(MAX_ROUNDS, queue.length);
+  ROUNDS = custom ? queue.length : Math.min(wanted(), queue.length);
   round = 0; score = 0; log = [];
   $("#score").textContent = 0;
   show("game"); nextRound();
@@ -676,7 +729,7 @@ function finish(correct, gaveUp) {
   phase = "result";
   const pts = correct ? pointsNow() : 0;
   score += pts; $("#score").textContent = score;
-  log.push({ t: song.t, a: song.a, y: song.y, ok: correct, gaveUp: !!gaveUp, pts, sec: listened, tries, hints: { ...hints } });
+  log.push({ id: sid(song), t: song.t, a: song.a, y: song.y, ok: correct, gaveUp: !!gaveUp, pts, sec: listened, tries, hints: { ...hints } });
   $("#answer").classList.remove("on");
   const r = $("#result"); r.classList.add("on", correct ? "ok" : "no");
   $("#rVerdict").textContent = correct ? "Acertou!" : (gaveUp ? "Sem resposta. Era:" : "Não foi dessa vez. Era:");
@@ -701,11 +754,11 @@ function submitGuess(e) {
 
 function endGame() {
   phase = "idle"; gen++; ready = []; queue = []; filling = 0; show("end");
-  const prev = bestScore(), isBest = score > prev;
-  if (isBest) saveBest(score);
+  const prev = bestScore(ROUNDS), isBest = score > prev;
+  if (isBest) saveBest(ROUNDS, score);
   $("#finalScore").textContent = score;
   $("#finalMsg").textContent = isBest ? "Novo recorde!" : "Seu recorde: " + prev + " pontos.";
-  renderBest(); renderRecap();
+  renderBest(); renderRecap(); renderVerdict(); renderLink();
 }
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -722,8 +775,75 @@ function renderRecap() {
   }).join("");
 }
 
+/* ---------- desafio por link (sem banco de dados: tudo vai na URL) ---------- */
+const baseUrl = () => location.href.split("#")[0];
+function challengeLink() {
+  const p = new URLSearchParams();
+  p.set("d", log.map(r => r.id).join(""));
+  p.set("s", String(score));
+  const name = $("#myName").value.trim().slice(0, 20);
+  if (name) p.set("p", name);
+  return baseUrl() + "#" + p.toString();
+}
+function readChallenge() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const raw = p.get("d");
+  if (!raw || raw.length % 5 || raw.length > 5 * 200 || !/^[0-9a-z]+$/.test(raw)) return null;
+  const byId = new Map(SONGS.map(x => [sid(x), x]));
+  const songs = [];
+  for (let i = 0; i < raw.length; i += 5) { const x = byId.get(raw.slice(i, i + 5)); if (x) songs.push(x); }
+  if (!songs.length) return null;
+  const sc = Math.max(0, Math.min(1000000, parseInt(p.get("s"), 10) || 0));
+  return { songs, score: sc, name: (p.get("p") || "").trim().slice(0, 20), total: raw.length / 5 };
+}
+function renderLink() {
+  $("#linkOut").value = log.length ? challengeLink() : "";
+  $("#challengeBox").hidden = !log.length;
+  $("#copied").textContent = "";
+}
+function renderVerdict() {
+  const el = $("#vs"), o = activeChallenge;
+  if (!o) { el.textContent = ""; return; }
+  const who = o.name || "seu desafiante", d = score - o.score;
+  el.textContent = d > 0 ? "Você venceu " + who + ": " + score + " a " + o.score + " (+" + d + ")."
+    : d < 0 ? who.charAt(0).toUpperCase() + who.slice(1) + " venceu: " + o.score + " a " + score + " (−" + (-d) + ")."
+    : "Empate com " + who + ": " + score + " pontos.";
+}
+function showChallenge(c) {
+  const who = c.name || "Alguém";
+  $("#chText").textContent = who + " fez " + c.score + " pontos em " + c.songs.length + " músicas. Consegue superar?";
+  $("#chNote").textContent = c.songs.length < c.total
+    ? "Atenção: só " + c.songs.length + " das " + c.total + " músicas do desafio existem nesta versão do quiz." : "";
+  activeChallengeOffer = c; show("challenge");
+}
+let activeChallengeOffer = null;
+$("#accept").onclick = () => startGame(activeChallengeOffer.songs, activeChallengeOffer);
+$("#freeMode").onclick = () => { history.replaceState(null, "", baseUrl()); activeChallengeOffer = null; show("start"); };
+try { $("#myName").value = localStorage.getItem("dtq-name") || ""; } catch (e) {}
+$("#myName").addEventListener("input", () => {
+  try { localStorage.setItem("dtq-name", $("#myName").value.trim()); } catch (e) {}
+  $("#linkOut").value = challengeLink();
+});
+$("#copy").onclick = async () => {
+  const v = $("#linkOut").value;
+  try { await navigator.clipboard.writeText(v); } catch (e) { $("#linkOut").select(); try { document.execCommand("copy"); } catch (e2) {} }
+  $("#copied").textContent = "Link copiado!";
+};
+if (navigator.share) {
+  $("#share").hidden = false;
+  $("#share").onclick = () => navigator.share({
+    title: "Desafio Dream Theater: pare e responda",
+    text: "Fiz " + score + " pontos em " + log.length + " músicas. Consegue me superar?",
+    url: $("#linkOut").value
+  }).catch(() => {});
+}
+window.addEventListener("hashchange", () => {
+  if (phase !== "idle") return;               // não interrompe uma partida em andamento
+  const c = readChallenge(); if (c) showChallenge(c);
+});
+
 /* ---------- eventos ---------- */
-$("#go").onclick = startGame;
+$("#go").onclick = () => startGame();
 $("#again").onclick = () => { show("start"); renderBest(); };
 $("#stop").onclick = () => { if (phase === "blocked") { setStatus(""); tryPlay(); } else stopListening(false); };
 $("#hAlbum").onclick = () => useHint("album");
@@ -735,6 +855,20 @@ document.addEventListener("keydown", e => {
   if (e.code === "Space" && phase === "playing") { e.preventDefault(); stopListening(false); }
 });
 /* ---------- seleção de álbuns ---------- */
+const COUNTS = [5, 10, 20, 30, 50, 0];          // 0 = todas as músicas selecionadas
+let perQuiz = 10;
+try { const v = JSON.parse(localStorage.getItem("dtq-perquiz")); if (COUNTS.includes(v)) perQuiz = v; } catch (e) {}
+const wanted = () => perQuiz === 0 ? Infinity : perQuiz;
+function renderCounts() {
+  $("#counts").innerHTML = COUNTS.map(n =>
+    `<label><input type="radio" name="perQuiz" value="${n}"${n === perQuiz ? " checked" : ""}><span>${n === 0 ? "Todas" : n}</span></label>`).join("");
+}
+$("#counts").addEventListener("change", ev => {
+  perQuiz = +ev.target.value;
+  try { localStorage.setItem("dtq-perquiz", JSON.stringify(perQuiz)); } catch (e) {}
+  syncPicker(); renderBest();
+});
+
 const ALL_ALBUMS = ERAS.flatMap(e => e.albums);
 let selected = new Set(ALL_ALBUMS);
 try {
@@ -762,20 +896,22 @@ function syncPicker() {
   });
   const pool = SONGS.filter(inPool).length;
   $("#go").disabled = pool === 0;
-  $("#go").textContent = pool ? "Começar (" + Math.min(MAX_ROUNDS, pool) + " músicas)" : "Escolha ao menos um álbum";
-  $("#pool").textContent = pool ? pool + " músicas no sorteio" + (pool < MAX_ROUNDS ? " (partida mais curta)" : "") : "";
+  $("#go").textContent = pool ? "Começar (" + Math.min(wanted(), pool) + " músicas)" : "Escolha ao menos um álbum";
+  $("#pool").textContent = pool ? pool + " músicas no sorteio" + (pool < wanted() ? " (o quiz terá todas elas)" : "") : "";
   try { localStorage.setItem("dtq-albums", JSON.stringify([...selected])); } catch (e) {}
 }
 $("#eras").addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.album) t.checked ? selected.add(t.dataset.album) : selected.delete(t.dataset.album);
   if (t.dataset.era) ERAS.find(e => e.id === t.dataset.era).albums.forEach(k => t.checked ? selected.add(k) : selected.delete(k));
-  syncPicker();
+  syncPicker(); renderBest();
 });
-$("#selAll").onclick = () => { selected = new Set(ALL_ALBUMS); syncPicker(); };
-$("#selNone").onclick = () => { selected = new Set(); syncPicker(); };
+$("#selAll").onclick = () => { selected = new Set(ALL_ALBUMS); syncPicker(); renderBest(); };
+$("#selNone").onclick = () => { selected = new Set(); syncPicker(); renderBest(); };
+renderCounts();
 renderPicker();
 renderBest();
+{ const c = readChallenge(); if (c) showChallenge(c); }
 </script>
 </body>
 </html>
