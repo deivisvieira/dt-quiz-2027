@@ -50,6 +50,14 @@ button{font:inherit;color:inherit;cursor:pointer}
 .picker-actions{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
 .picker-actions .btn{padding:.4rem 1rem;font-size:.9rem}
 #pool{color:var(--muted);font-size:.95rem}
+.mode{display:flex;gap:.7rem;align-items:flex-start;border:1.5px solid var(--line);border-radius:14px;padding:.7rem .9rem;background:var(--surface);cursor:pointer}
+.mode input{accent-color:var(--gold);width:1.1rem;height:1.1rem;flex:none;margin-top:.25rem}
+.mode b{font-family:var(--display);font-size:1.1rem}
+.mode span span{font-size:.92rem}
+.mode:has(input:checked){border-color:var(--gold)}
+.modes{display:flex;flex-direction:column;gap:.5rem}
+#clipBox h3{margin:0 0 .5rem;font:800 1.05rem var(--display)}
+#clipRules{margin:.5rem 0 0;font-size:.9rem}
 .chips{display:flex;gap:.5rem;flex-wrap:wrap}
 .chips label{position:relative}
 .chips input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
@@ -124,7 +132,7 @@ button{font:inherit;color:inherit;cursor:pointer}
   <h1>Dream Theater:<br>pare e responda</h1>
   <p class="muted">A música toca. Aperte <b>Parar</b> assim que reconhecer e digite o nome.</p>
   <ul>
-    <li>Quanto mais cedo você parar, mais pontos ganha. Depois de parar, o valor continua caindo, só que mais devagar, enquanto você pensa e digita.</li>
+    <li>Quanto mais cedo você parar, mais pontos ganha.</li>
     <li>Cada dica (álbum, ano) tira pontos.</li>
     <li>Você tem 2 tentativas por música. Errar na primeira corta o prêmio pela metade.</li>
   </ul>
@@ -141,6 +149,19 @@ button{font:inherit;color:inherit;cursor:pointer}
     <h2 style="font-size:1.4rem;margin-bottom:.6rem">Músicas por quiz</h2>
     <div class="chips" id="counts" role="radiogroup" aria-label="Músicas por quiz"></div>
   </div>
+  <div>
+    <h2 style="font-size:1.4rem;margin-bottom:.6rem">Modo de jogo</h2>
+    <div class="modes" id="modes" role="radiogroup" aria-label="Modo de jogo">
+      <label class="mode"><input type="radio" name="gmode" value="classico"><span><b>Clássico</b><br><span class="muted">Quanto mais cedo você aperta Parar, mais pontos.</span></span></label>
+      <label class="mode"><input type="radio" name="gmode" value="relogio"><span><b>Relógio correndo</b><br><span class="muted">Os pontos continuam caindo depois que você aperta Parar, só que mais devagar. Pensou demais, perdeu pontos.</span></span></label>
+      <label class="mode"><input type="radio" name="gmode" value="speedrun"><span><b>Speedrun</b><br><span class="muted">Cada música toca por poucos segundos e o placar é o tempo total para acertar todas. Menos é melhor.</span></span></label>
+    </div>
+    <div id="clipBox" hidden style="margin-top:.8rem">
+      <h3>Segundos de áudio por música</h3>
+      <div class="chips" id="clips" role="radiogroup" aria-label="Segundos de áudio por música"></div>
+      <p class="muted" id="clipRules"></p>
+    </div>
+  </div>
   <div><button class="btn" id="go">Começar</button></div>
   <p class="muted" id="best"></p>
 </section>
@@ -156,7 +177,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 </section>
 
 <section id="game" class="screen">
-  <div class="bar"><span id="roundLabel"></span><span>Pontos <strong id="score">0</strong></span></div>
+  <div class="bar"><span id="roundLabel"></span><span><span id="scoreLabel">Pontos</span> <strong id="score">0</strong></span></div>
 
   <div class="stage" id="stage">
     <div class="eq" id="eq" aria-hidden="true"></div>
@@ -390,7 +411,20 @@ const sid = x => {
   for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
   return (h % 60466176).toString(36).padStart(5, "0");      // 36^5, sempre 5 caracteres
 };
-let log = [];
+let log = [], relogio = false, speed = false, gameMode = "classico", clipSec = 10, penaltySec = 0;   // modo da partida em andamento
+const MODES = { classico: "Clássico", relogio: "Relógio correndo", speedrun: "Speedrun" };
+const CLIPS = [5, 10, 15, 30];                                  // segundos de áudio por música no Speedrun
+const SPEED_WRONG = 5, SPEED_GIVEUP = 30, SPEED_HINT = { album: 15, year: 10 };   // penalidades em segundos
+let modeSel = "classico", clipSel = 10;                         // escolha na tela inicial
+try {
+  const m = localStorage.getItem("dtq-mode") || (localStorage.getItem("dtq-relogio") === "1" ? "relogio" : "classico");
+  if (MODES[m]) modeSel = m;
+  const c = +localStorage.getItem("dtq-clip"); if (CLIPS.includes(c)) clipSel = c;
+} catch (e) {}
+function fmtTime(s) {
+  const m = Math.floor(s / 60), r = s - m * 60;
+  return m ? m + ":" + r.toFixed(1).padStart(4, "0") : r.toFixed(1) + " s";
+}
 let tries = 0, hints = { album: false, year: false }, t0 = 0, listened = 0, limitTimer = null, tStop = 0, tick = null;
 const DECAY_LISTEN = 30, DECAY_THINK = 10, FLOOR = 300;   // pontos perdidos por segundo ouvindo / por segundo depois de parar
 
@@ -402,28 +436,36 @@ $("#eq").innerHTML = Array.from({ length: 28 }, () =>
   `<i style="--h:${12 + Math.random() * 36}px;--d:-${(Math.random() * 0.9).toFixed(2)}s"></i>`).join("");
 
 // recorde separado por tamanho de quiz (5 músicas não se compara com 30)
-function bestScore(n) { try { return +localStorage.getItem("dtq-best-" + n) || 0; } catch (e) { return 0; } }
-function saveBest(n, v) { try { localStorage.setItem("dtq-best-" + n, v); } catch (e) {} }
+const bestKey = (n, m, c) => "dtq-best-" + n + (m === "relogio" ? "-relogio" : m === "speedrun" ? "-speedrun-" + c : "");
+function bestScore(n, m, c) { try { return +localStorage.getItem(bestKey(n, m, c)) || 0; } catch (e) { return 0; } }
+function saveBest(n, m, c, v) { try { localStorage.setItem(bestKey(n, m, c), v); } catch (e) {} }
 function renderBest() {
-  const n = Math.min(wanted(), SONGS.filter(inPool).length), b = n ? bestScore(n) : 0;
-  $("#best").textContent = b ? "Seu recorde em " + n + " músicas: " + b + " pontos" : "";
+  const n = Math.min(wanted(), SONGS.filter(inPool).length), b = n ? bestScore(n, modeSel, clipSel) : 0;
+  const tag = modeSel === "classico" ? "" : " (" + MODES[modeSel] + (modeSel === "speedrun" ? ", " + clipSel + " s por música" : "") + ")";
+  $("#best").textContent = !b ? "" : modeSel === "speedrun"
+    ? "Seu melhor tempo em " + n + " músicas" + tag + ": " + fmtTime(b)
+    : "Seu recorde em " + n + " músicas" + tag + ": " + b + " pontos";
 }
 
 let activeChallenge = null;
 function startGame(custom, challenge) {
   gen++; ready = []; filling = 0; taken = 0; waiters = [];
   activeChallenge = custom ? challenge : null;
+  gameMode = custom ? challenge.gameMode : modeSel;                 // num desafio vale o modo de quem desafiou
+  relogio = gameMode === "relogio"; speed = gameMode === "speedrun";
+  clipSec = custom ? challenge.clip : clipSel;
   queue = custom ? [...custom] : shuffle(SONGS.filter(x => selected.has(x.k) && !x.ex));   // desafio: mesma ordem
   if (!queue.length) return;
   ROUNDS = custom ? queue.length : Math.min(wanted(), queue.length);
   round = 0; score = 0; log = [];
-  $("#score").textContent = 0;
+  $("#scoreLabel").textContent = speed ? "Tempo" : "Pontos";
+  phase = "idle"; updateScoreEl();
   show("game"); nextRound();
 }
 
 async function nextRound() {
   if (round >= ROUNDS) return endGame();
-  phase = "loading"; tries = 0; hints = { album: false, year: false }; tStop = 0; listened = 0; stopTick();
+  phase = "loading"; tries = 0; hints = { album: false, year: false }; tStop = 0; t0 = 0; penaltySec = 0; listened = 0; stopTick(); updateScoreEl();
   $("#result").classList.remove("on", "ok", "no");
   $("#answer").classList.remove("on");
   $("#msg").textContent = ""; $("#guess").value = "";
@@ -448,8 +490,8 @@ async function nextRound() {
     phase = "playing"; t0 = performance.now(); clearInterval(tick); tick = setInterval(updateWorth, 100); updateWorth();
     $("#stage").classList.add("playing"); stop.textContent = "Parar"; stop.disabled = false; stop.focus();
     $("#hAlbum").disabled = false; $("#hYear").disabled = false;
-    setStatus("Tocando… aperte Parar quando reconhecer.");
-    limitTimer = setTimeout(() => stopListening(true), MAX_LISTEN * 1000);
+    setStatus(speed ? "Tocando por " + clipSec + " s… aperte Parar quando reconhecer." : "Tocando… aperte Parar quando reconhecer.");
+    limitTimer = setTimeout(() => stopListening(true), (speed ? clipSec : MAX_LISTEN) * 1000);
   };
   Player.onEnded = () => { if (phase === "playing") stopListening(true); };
   tryPlay();
@@ -476,12 +518,14 @@ function stopListening(auto) {
 
 function resetHintLabels() {
   $("#hAlbum").className = "hint"; $("#hYear").className = "hint";
-  $("#hAlbum").innerHTML = "Dica: álbum <small>−" + HINT_COST.album + " pontos</small>";
-  $("#hYear").innerHTML = "Dica: ano <small>−" + HINT_COST.year + " pontos</small>";
+  const cost = k => speed ? "+" + SPEED_HINT[k] + " s" : "−" + HINT_COST[k] + " pontos";
+  $("#hAlbum").innerHTML = "Dica: álbum <small>" + cost("album") + "</small>";
+  $("#hYear").innerHTML = "Dica: ano <small>" + cost("year") + "</small>";
 }
 function useHint(kind) {
   if (!["playing", "guessing"].includes(phase) || hints[kind]) return;
   hints[kind] = true;
+  if (speed) penaltySec += SPEED_HINT[kind];
   const el = $(kind === "album" ? "#hAlbum" : "#hYear");
   el.classList.add("used");
   el.innerHTML = kind === "album" ? "Álbum <small>" + song.a + "</small>" : "Ano <small>" + song.y + "</small>";
@@ -491,30 +535,38 @@ function useHint(kind) {
 const listenNow = () => phase === "playing" ? (performance.now() - t0) / 1000 : listened;
 const thinkNow = () => tStop ? (performance.now() - tStop) / 1000 : 0;
 function pointsNow() {
-  let p = Math.max(FLOOR, 1000 - Math.round(listenNow() * DECAY_LISTEN + thinkNow() * DECAY_THINK));
+  let p = Math.max(FLOOR, 1000 - Math.round(listenNow() * DECAY_LISTEN + thinkNow() * (relogio ? DECAY_THINK : 0)));
   if (hints.album) p -= HINT_COST.album;
   if (hints.year) p -= HINT_COST.year;
   p = Math.max(50, p);
   return tries > 1 ? Math.round(p / 2) : p;
 }
 
+const roundElapsed = () => (t0 ? (performance.now() - t0) / 1000 : 0) + penaltySec;
+function updateScoreEl() {
+  const live = phase === "playing" || phase === "guessing";
+  $("#score").textContent = speed ? fmtTime(score + (live ? roundElapsed() : 0)) : score;
+}
 function updateWorth() {
+  if (speed) { $("#worth").textContent = (phase === "playing" || phase === "guessing") ? "Rodada: " + fmtTime(roundElapsed()) : ""; updateScoreEl(); return; }
   $("#worth").textContent = (phase === "playing" || phase === "guessing") ? "Vale agora: " + pointsNow() + " pontos" : "";
 }
 function stopTick() { clearInterval(tick); tick = null; $("#worth").textContent = ""; }
 
 function finish(correct, gaveUp) {
-  const pts = correct ? pointsNow() : 0;      // calcula antes de mudar de fase: o relógio ainda conta
+  // calcula antes de mudar de fase: o relógio ainda conta
+  const pts = speed ? roundElapsed() + (gaveUp ? SPEED_GIVEUP : 0) : (correct ? pointsNow() : 0);   // Speedrun: pts = segundos da rodada
   const think = thinkNow();
   stopTick(); phase = "result";
-  score += pts; $("#score").textContent = score;
-  log.push({ id: sid(song), t: song.t, a: song.a, y: song.y, ok: correct, gaveUp: !!gaveUp, pts, sec: listened, think, tries, hints: { ...hints } });
+  score += pts; updateScoreEl();
+  log.push({ id: sid(song), t: song.t, a: song.a, y: song.y, ok: correct, gaveUp: !!gaveUp, pts, sec: listened, think: relogio ? think : 0, tries, wrong: correct ? tries - 1 : tries, speed, hints: { ...hints } });
   $("#answer").classList.remove("on");
   const r = $("#result"); r.classList.add("on", correct ? "ok" : "no");
   $("#rVerdict").textContent = correct ? "Acertou!" : (gaveUp ? "Sem resposta. Era:" : "Não foi dessa vez. Era:");
   $("#rTitle").textContent = song.t;
   $("#rInfo").textContent = song.a + ", " + song.y;
-  $("#rPts").textContent = correct ? "+" + pts + " pontos" : "0 pontos";
+  $("#rPts").textContent = speed ? "+" + fmtTime(pts) + (gaveUp ? " (inclui +" + SPEED_GIVEUP + " s por desistir)" : "")
+    : (correct ? "+" + pts + " pontos" : "0 pontos");
   $("#rPlayed").textContent = played && played.track ? "Prévia tocada: " + played.track + " (" + played.album + ")" : "";
   $("#next").textContent = round >= ROUNDS ? "Ver resultado" : "Próxima";
   setStatus(""); $("#next").focus();
@@ -526,6 +578,11 @@ function submitGuess(e) {
   const g = $("#guess").value.trim(); if (!g) return;
   tries++;
   if (isCorrect(song, g)) return finish(true);
+  if (speed) {                                   // Speedrun: tentativas ilimitadas, cada erro custa tempo
+    penaltySec += SPEED_WRONG;
+    $("#msg").textContent = "Não é essa. +" + SPEED_WRONG + " s";
+    $("#guess").select(); return;
+  }
   if (tries >= 2) return finish(false);
   $("#msg").textContent = "Não é essa. Última tentativa.";
   $("#guess").select();
@@ -533,10 +590,11 @@ function submitGuess(e) {
 
 function endGame() {
   phase = "idle"; stopTick(); gen++; ready = []; queue = []; filling = 0; show("end");
-  const prev = bestScore(ROUNDS), isBest = score > prev;
-  if (isBest) saveBest(ROUNDS, score);
-  $("#finalScore").textContent = score;
-  $("#finalMsg").textContent = isBest ? "Novo recorde!" : "Seu recorde: " + prev + " pontos.";
+  const prev = bestScore(ROUNDS, gameMode, clipSec);
+  const isBest = speed ? (!prev || score < prev) : score > prev;      // Speedrun: menos tempo é melhor
+  if (isBest) saveBest(ROUNDS, gameMode, clipSec, speed ? +score.toFixed(1) : score);
+  $("#finalScore").textContent = speed ? fmtTime(score) : score;
+  $("#finalMsg").textContent = isBest ? "Novo recorde!" : speed ? "Seu melhor tempo: " + fmtTime(prev) + "." : "Seu recorde: " + prev + " pontos.";
   renderBest(); renderRecap(); renderVerdict(); renderLink();
 }
 
@@ -545,6 +603,13 @@ function renderRecap() {
   const hits = log.filter(r => r.ok).length;
   $("#recapHead").textContent = log.length ? hits + " de " + log.length + " acertos" : "";
   $("#recap").innerHTML = log.map(r => {
+    if (r.speed) {
+      const sb = [r.wrong ? r.wrong + (r.wrong > 1 ? " erros" : " erro") + " (+" + r.wrong * SPEED_WRONG + " s)" : "", r.gaveUp ? "desistiu (+" + SPEED_GIVEUP + " s)" : ""];
+      if (r.hints.album) sb.push("dica de álbum (+" + SPEED_HINT.album + " s)");
+      if (r.hints.year) sb.push("dica de ano (+" + SPEED_HINT.year + " s)");
+      return `<li class="${r.ok ? "ok" : "no"}"><div><b>${esc(r.t)}</b><span class="muted">${esc(r.a)}, ${r.y}</span>` +
+        `<span class="muted">${sb.filter(Boolean).join(", ") || "sem erros nem dicas"}</span></div><strong>${fmtTime(r.pts)}</strong></li>`;
+    }
     const bits = [r.sec ? "parou em " + r.sec.toFixed(1) + "s" + (r.think > 1 ? ", respondeu " + r.think.toFixed(0) + "s depois" : "") : "", r.gaveUp ? "não soube" : (r.tries > 1 ? "2 tentativas" : "")];
     const used = [r.hints.album ? "álbum" : "", r.hints.year ? "ano" : ""].filter(Boolean);
     if (used.length) bits.push("dica: " + used.join(" e "));
@@ -559,9 +624,11 @@ const baseUrl = () => location.href.split("#")[0];
 function challengeLink() {
   const p = new URLSearchParams();
   p.set("d", log.map(r => r.id).join(""));
-  p.set("s", String(score));
+  p.set("s", String(speed ? Math.round(score * 10) : score));      // Speedrun: décimos de segundo
   const name = $("#myName").value.trim().slice(0, 20);
   if (name) p.set("p", name);
+  if (relogio) p.set("m", "1");
+  if (speed) { p.set("m", "s"); p.set("c", String(clipSec)); }
   return baseUrl() + "#" + p.toString();
 }
 function readChallenge() {
@@ -572,8 +639,11 @@ function readChallenge() {
   const songs = [];
   for (let i = 0; i < raw.length; i += 5) { const x = byId.get(raw.slice(i, i + 5)); if (x) songs.push(x); }
   if (!songs.length) return null;
-  const sc = Math.max(0, Math.min(1000000, parseInt(p.get("s"), 10) || 0));
-  return { songs, score: sc, name: (p.get("p") || "").trim().slice(0, 20), total: raw.length / 5 };
+  const m = p.get("m"), gm = m === "1" ? "relogio" : m === "s" ? "speedrun" : "classico";
+  let sc = Math.max(0, Math.min(1000000, parseInt(p.get("s"), 10) || 0));
+  if (gm === "speedrun") sc /= 10;
+  const clip = Math.max(3, Math.min(30, parseInt(p.get("c"), 10) || 10));
+  return { songs, score: sc, name: (p.get("p") || "").trim().slice(0, 20), total: raw.length / 5, gameMode: gm, clip };
 }
 function renderLink() {
   $("#linkOut").value = log.length ? challengeLink() : "";
@@ -583,14 +653,24 @@ function renderLink() {
 function renderVerdict() {
   const el = $("#vs"), o = activeChallenge;
   if (!o) { el.textContent = ""; return; }
-  const who = o.name || "seu desafiante", d = score - o.score;
+  const who = o.name || "seu desafiante", cap = who.charAt(0).toUpperCase() + who.slice(1);
+  if (speed) {
+    const mine = Math.round(score * 10), theirs = Math.round(o.score * 10), dd = Math.abs(mine - theirs) / 10;
+    el.textContent = mine < theirs ? "Você venceu " + who + ": " + fmtTime(score) + " contra " + fmtTime(o.score) + " (" + fmtTime(dd) + " mais rápido)."
+      : mine > theirs ? cap + " venceu: " + fmtTime(o.score) + " contra " + fmtTime(score) + " (" + fmtTime(dd) + " mais rápido)."
+      : "Empate com " + who + ": " + fmtTime(score) + ".";
+    return;
+  }
+  const d = score - o.score;
   el.textContent = d > 0 ? "Você venceu " + who + ": " + score + " a " + o.score + " (+" + d + ")."
     : d < 0 ? who.charAt(0).toUpperCase() + who.slice(1) + " venceu: " + o.score + " a " + score + " (−" + (-d) + ")."
     : "Empate com " + who + ": " + score + " pontos.";
 }
 function showChallenge(c) {
   const who = c.name || "Alguém";
-  $("#chText").textContent = who + " fez " + c.score + " pontos em " + c.songs.length + " músicas. Consegue superar?";
+  $("#chText").textContent = c.gameMode === "speedrun"
+    ? who + " fez o tempo de " + fmtTime(c.score) + " em " + c.songs.length + " músicas, com " + c.clip + " s de áudio cada (modo Speedrun). Consegue ser mais rápido?"
+    : who + " fez " + c.score + " pontos em " + c.songs.length + " músicas" + (c.gameMode === "relogio" ? " no modo Relógio correndo" : "") + ". Consegue superar?";
   $("#chNote").textContent = c.songs.length < c.total
     ? "Atenção: só " + c.songs.length + " das " + c.total + " músicas do desafio existem nesta versão do quiz." : "";
   activeChallengeOffer = c; show("challenge");
@@ -612,7 +692,7 @@ if (navigator.share) {
   $("#share").hidden = false;
   $("#share").onclick = () => navigator.share({
     title: "Desafio Dream Theater: pare e responda",
-    text: "Fiz " + score + " pontos em " + log.length + " músicas. Consegue me superar?",
+    text: speed ? "Fiz " + fmtTime(score) + " em " + log.length + " músicas. Consegue ser mais rápido?" : "Fiz " + score + " pontos em " + log.length + " músicas. Consegue me superar?",
     url: $("#linkOut").value
   }).catch(() => {});
 }
@@ -685,8 +765,25 @@ $("#eras").addEventListener("change", ev => {
   if (t.dataset.era) ERAS.find(e => e.id === t.dataset.era).albums.forEach(k => t.checked ? selected.add(k) : selected.delete(k));
   syncPicker(); renderBest();
 });
+function renderModes() {
+  document.querySelectorAll('input[name="gmode"]').forEach(r => r.checked = r.value === modeSel);
+  $("#clips").innerHTML = CLIPS.map(n => `<label><input type="radio" name="clip" value="${n}"${n === clipSel ? " checked" : ""}><span>${n} s</span></label>`).join("");
+  $("#clipRules").textContent = "Cada erro soma +" + SPEED_WRONG + " s, a dica de álbum +" + SPEED_HINT.album + " s, a de ano +" + SPEED_HINT.year + " s e desistir +" + SPEED_GIVEUP + " s. Você segue tentando até acertar.";
+  $("#clipBox").hidden = modeSel !== "speedrun";
+}
+$("#modes").addEventListener("change", ev => {
+  modeSel = ev.target.value;
+  try { localStorage.setItem("dtq-mode", modeSel); } catch (e) {}
+  $("#clipBox").hidden = modeSel !== "speedrun"; renderBest();
+});
+$("#clips").addEventListener("change", ev => {
+  clipSel = +ev.target.value;
+  try { localStorage.setItem("dtq-clip", String(clipSel)); } catch (e) {}
+  renderBest();
+});
 $("#selAll").onclick = () => { selected = new Set(ALL_ALBUMS); syncPicker(); renderBest(); };
 $("#selNone").onclick = () => { selected = new Set(); syncPicker(); renderBest(); };
+renderModes();
 renderCounts();
 renderPicker();
 renderBest();
