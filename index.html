@@ -58,6 +58,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .modes{display:flex;flex-direction:column;gap:.5rem}
 #clipBox h3{margin:0 0 .5rem;font:800 1.05rem var(--display)}
 #clipRules{margin:.5rem 0 0;font-size:.9rem}
+.clip-row{display:flex;gap:.6rem;align-items:center}
+#clipInput{width:5.5rem;background:var(--surface);border:1.5px solid var(--line);border-radius:12px;color:var(--text);font:inherit;padding:.6rem .8rem}
+#stop.cd:disabled{background:var(--stop);color:#2b0610;box-shadow:0 0 0 10px rgba(255,90,122,.18);cursor:default}
 .chips{display:flex;gap:.5rem;flex-wrap:wrap}
 .chips label{position:relative}
 .chips input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
@@ -154,11 +157,11 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div class="modes" id="modes" role="radiogroup" aria-label="Modo de jogo">
       <label class="mode"><input type="radio" name="gmode" value="classico"><span><b>Clássico</b><br><span class="muted">Quanto mais cedo você aperta Parar, mais pontos.</span></span></label>
       <label class="mode"><input type="radio" name="gmode" value="relogio"><span><b>Relógio correndo</b><br><span class="muted">Os pontos continuam caindo depois que você aperta Parar, só que mais devagar. Pensou demais, perdeu pontos.</span></span></label>
-      <label class="mode"><input type="radio" name="gmode" value="speedrun"><span><b>Speedrun</b><br><span class="muted">Cada música toca por poucos segundos e o placar é o tempo total para acertar todas. Menos é melhor.</span></span></label>
+      <label class="mode"><input type="radio" name="gmode" value="speedrun"><span><b>Speedrun</b><br><span class="muted">Cada música toca por poucos segundos e o placar é o tempo total para acertar todas. O relógio só corre depois que a música para. Menos é melhor.</span></span></label>
     </div>
     <div id="clipBox" hidden style="margin-top:.8rem">
       <h3>Segundos de áudio por música</h3>
-      <div class="chips" id="clips" role="radiogroup" aria-label="Segundos de áudio por música"></div>
+      <div class="clip-row"><input id="clipInput" type="number" inputmode="numeric" min="1" max="30" step="1" aria-label="Segundos de áudio por música"><span class="muted">segundos (de 1 a 30)</span></div>
       <p class="muted" id="clipRules"></p>
     </div>
   </div>
@@ -413,13 +416,13 @@ const sid = x => {
 };
 let log = [], relogio = false, speed = false, gameMode = "classico", clipSec = 10, penaltySec = 0;   // modo da partida em andamento
 const MODES = { classico: "Clássico", relogio: "Relógio correndo", speedrun: "Speedrun" };
-const CLIPS = [5, 10, 15, 30];                                  // segundos de áudio por música no Speedrun
+const CLIP_MIN = 1, CLIP_MAX = 30;                              // limites (segundos de áudio por música no Speedrun)
 const SPEED_WRONG = 5, SPEED_GIVEUP = 30, SPEED_HINT = { album: 15, year: 10 };   // penalidades em segundos
-let modeSel = "classico", clipSel = 10;                         // escolha na tela inicial
+let modeSel = "classico", clipSel = 3;                         // escolha na tela inicial
 try {
   const m = localStorage.getItem("dtq-mode") || (localStorage.getItem("dtq-relogio") === "1" ? "relogio" : "classico");
   if (MODES[m]) modeSel = m;
-  const c = +localStorage.getItem("dtq-clip"); if (CLIPS.includes(c)) clipSel = c;
+  const c = parseInt(localStorage.getItem("dtq-clip"), 10); if (c >= CLIP_MIN && c <= CLIP_MAX) clipSel = c;
 } catch (e) {}
 function fmtTime(s) {
   const m = Math.floor(s / 60), r = s - m * 60;
@@ -470,7 +473,7 @@ async function nextRound() {
   $("#answer").classList.remove("on");
   $("#msg").textContent = ""; $("#guess").value = "";
   $("#stage").classList.remove("playing");
-  const stop = $("#stop"); stop.disabled = true; stop.hidden = false; stop.textContent = "Parar";
+  const stop = $("#stop"); stop.disabled = true; stop.hidden = false; stop.textContent = "Parar"; stop.classList.remove("cd");
   for (const id of ["hAlbum", "hYear"]) $("#" + id).disabled = true;
   resetHintLabels();
   $("#roundLabel").textContent = "Música " + (round + 1) + " de " + ROUNDS;
@@ -488,9 +491,11 @@ async function nextRound() {
   Player.onPlaying = () => {
     if (phase !== "loading" && phase !== "blocked") return;
     phase = "playing"; t0 = performance.now(); clearInterval(tick); tick = setInterval(updateWorth, 100); updateWorth();
-    $("#stage").classList.add("playing"); stop.textContent = "Parar"; stop.disabled = false; stop.focus();
+    $("#stage").classList.add("playing");
+    if (speed) { stop.disabled = true; stop.classList.add("cd"); stop.textContent = clipSec.toFixed(1); }
+    else { stop.textContent = "Parar"; stop.disabled = false; stop.focus(); }
     $("#hAlbum").disabled = false; $("#hYear").disabled = false;
-    setStatus(speed ? "Tocando por " + clipSec + " s… aperte Parar quando reconhecer." : "Tocando… aperte Parar quando reconhecer.");
+    setStatus(speed ? "Ouça com atenção: o relógio só começa quando a música parar." : "Tocando… aperte Parar quando reconhecer.");
     limitTimer = setTimeout(() => stopListening(true), (speed ? clipSec : MAX_LISTEN) * 1000);
   };
   Player.onEnded = () => { if (phase === "playing") stopListening(true); };
@@ -511,8 +516,8 @@ function stopListening(auto) {
   listened = (performance.now() - t0) / 1000; tStop = performance.now();
   Player.pause(); phase = "guessing";
   $("#stage").classList.remove("playing");
-  $("#stop").disabled = true;
-  setStatus(auto ? "O trecho acabou. Qual é a música?" : "Parou em " + listened.toFixed(1) + "s. Qual é a música?");
+  $("#stop").disabled = true; $("#stop").classList.remove("cd"); $("#stop").textContent = "Parar";
+  setStatus(auto ? (speed ? "A música parou. O relógio está correndo: qual é?" : "O trecho acabou. Qual é a música?") : "Parou em " + listened.toFixed(1) + "s. Qual é a música?");
   $("#answer").classList.add("on"); $("#guess").focus();
 }
 
@@ -542,13 +547,17 @@ function pointsNow() {
   return tries > 1 ? Math.round(p / 2) : p;
 }
 
-const roundElapsed = () => (t0 ? (performance.now() - t0) / 1000 : 0) + penaltySec;
+const roundElapsed = () => (tStop ? (performance.now() - tStop) / 1000 : 0) + penaltySec;   // só conta depois que a música para
 function updateScoreEl() {
   const live = phase === "playing" || phase === "guessing";
   $("#score").textContent = speed ? fmtTime(score + (live ? roundElapsed() : 0)) : score;
 }
 function updateWorth() {
-  if (speed) { $("#worth").textContent = (phase === "playing" || phase === "guessing") ? "Rodada: " + fmtTime(roundElapsed()) : ""; updateScoreEl(); return; }
+  if (speed) {
+    if (phase === "playing") $("#stop").textContent = Math.max(0, clipSec - (performance.now() - t0) / 1000).toFixed(1);   // contagem do áudio
+    $("#worth").textContent = phase === "guessing" ? "Rodada: " + fmtTime(roundElapsed()) : "";
+    updateScoreEl(); return;
+  }
   $("#worth").textContent = (phase === "playing" || phase === "guessing") ? "Vale agora: " + pointsNow() + " pontos" : "";
 }
 function stopTick() { clearInterval(tick); tick = null; $("#worth").textContent = ""; }
@@ -642,7 +651,7 @@ function readChallenge() {
   const m = p.get("m"), gm = m === "1" ? "relogio" : m === "s" ? "speedrun" : "classico";
   let sc = Math.max(0, Math.min(1000000, parseInt(p.get("s"), 10) || 0));
   if (gm === "speedrun") sc /= 10;
-  const clip = Math.max(3, Math.min(30, parseInt(p.get("c"), 10) || 10));
+  const clip = Math.max(CLIP_MIN, Math.min(CLIP_MAX, parseInt(p.get("c"), 10) || 3));
   return { songs, score: sc, name: (p.get("p") || "").trim().slice(0, 20), total: raw.length / 5, gameMode: gm, clip };
 }
 function renderLink() {
@@ -711,7 +720,7 @@ $("#giveup").onclick = () => phase === "guessing" && finish(false, true);
 $("#answer").onsubmit = submitGuess;
 $("#next").onclick = nextRound;
 document.addEventListener("keydown", e => {
-  if (e.code === "Space" && phase === "playing") { e.preventDefault(); stopListening(false); }
+  if (e.code === "Space" && phase === "playing" && !speed) { e.preventDefault(); stopListening(false); }
 });
 /* ---------- seleção de álbuns ---------- */
 const COUNTS = [5, 10, 20, 30, 50, 0];          // 0 = todas as músicas selecionadas
@@ -767,8 +776,8 @@ $("#eras").addEventListener("change", ev => {
 });
 function renderModes() {
   document.querySelectorAll('input[name="gmode"]').forEach(r => r.checked = r.value === modeSel);
-  $("#clips").innerHTML = CLIPS.map(n => `<label><input type="radio" name="clip" value="${n}"${n === clipSel ? " checked" : ""}><span>${n} s</span></label>`).join("");
-  $("#clipRules").textContent = "Cada erro soma +" + SPEED_WRONG + " s, a dica de álbum +" + SPEED_HINT.album + " s, a de ano +" + SPEED_HINT.year + " s e desistir +" + SPEED_GIVEUP + " s. Você segue tentando até acertar.";
+  $("#clipInput").value = clipSel;
+  $("#clipRules").textContent = "O tempo só conta depois que a música para. Cada erro soma +" + SPEED_WRONG + " s, a dica de álbum +" + SPEED_HINT.album + " s, a de ano +" + SPEED_HINT.year + " s e desistir +" + SPEED_GIVEUP + " s. Você segue tentando até acertar.";
   $("#clipBox").hidden = modeSel !== "speedrun";
 }
 $("#modes").addEventListener("change", ev => {
@@ -776,11 +785,15 @@ $("#modes").addEventListener("change", ev => {
   try { localStorage.setItem("dtq-mode", modeSel); } catch (e) {}
   $("#clipBox").hidden = modeSel !== "speedrun"; renderBest();
 });
-$("#clips").addEventListener("change", ev => {
-  clipSel = +ev.target.value;
-  try { localStorage.setItem("dtq-clip", String(clipSel)); } catch (e) {}
-  renderBest();
+$("#clipInput").addEventListener("input", () => {            // aceita só 1 a 30; valor inválido mantém o anterior
+  const v = parseInt($("#clipInput").value, 10);
+  if (v >= CLIP_MIN && v <= CLIP_MAX) {
+    clipSel = v;
+    try { localStorage.setItem("dtq-clip", String(clipSel)); } catch (e) {}
+    renderBest();
+  }
 });
+$("#clipInput").addEventListener("blur", () => { $("#clipInput").value = clipSel; });
 $("#selAll").onclick = () => { selected = new Set(ALL_ALBUMS); syncPicker(); renderBest(); };
 $("#selNone").onclick = () => { selected = new Set(); syncPicker(); renderBest(); };
 renderModes();
